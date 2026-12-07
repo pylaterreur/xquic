@@ -1,0 +1,72 @@
+name: macOS stop-case probe (fork only)
+
+# Fork-only probe (pylaterreur/xquic, branches ci-macos-1331 and
+# ci-macos-1293), not meant for upstream: run the demo_server and MoQ demo
+# server stop cases of alibaba/xquic#1331 and #1293 on macOS, where
+# /proc/net/udp does not exist, with the bounded and the unbounded servers,
+# and reproduce the review's sleeping-flood and CASE_TEST_SERVER_BIN checks.
+
+on:
+  push:
+    branches: [ 'ci-macos-1331', 'ci-macos-1293' ]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+jobs:
+
+  probe:
+
+    name: Stop cases on ${{ matrix.os }}
+
+    runs-on: ${{ matrix.os }}
+
+    timeout-minutes: 60
+
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ macos-latest ]
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        submodules: 'recursive'
+        persist-credentials: false
+
+    - name: Environment and dependencies
+      run: bash .github/macos-stop-probe/probe.sh setup
+
+    - name: Build BoringSSL (as build-macos)
+      run: bash .github/macos-stop-probe/probe.sh boringssl
+
+    - name: Build XQUIC, bounded and unbounded servers
+      run: bash .github/macos-stop-probe/probe.sh build
+
+    - name: Stop cases
+      if: ${{ !cancelled() }}
+      timeout-minutes: 30
+      run: bash .github/macos-stop-probe/probe.sh cases
+
+    - name: Summary
+      if: always()
+      run: bash .github/macos-stop-probe/probe.sh summary
+
+    - name: Upload logs
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: macos-stop-probe-${{ github.ref_name }}
+        path: logs/
+        retention-days: 7

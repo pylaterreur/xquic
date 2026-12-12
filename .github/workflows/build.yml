@@ -19,6 +19,12 @@ jobs:
 
     runs-on: ubuntu-24.04
 
+    # The CodeQL analysis uploads its results to code scanning, which needs
+    # security-events: write; the repository's default token only reads.
+    permissions:
+      contents: read
+      security-events: write
+
     steps:
     - name: Checkout repository
       uses: actions/checkout@v2

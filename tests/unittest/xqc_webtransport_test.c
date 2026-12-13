@@ -963,11 +963,9 @@ wt_test_connect_request(int scenario)
     if (scenario == 6) {
         app.h3c_cbs.h3_conn_create_notify = NULL;
     }
-    if (scenario >= 16) {
-        /* test_engine_connect() already registered one; replacing it would
-           leak the first */
-        CU_ASSERT(xqc_h3_ctx_destroy(engine) == XQC_OK);
-    }
+    /* test_engine_connect() already registered one; replacing it would
+       leak the first */
+    CU_ASSERT(xqc_h3_ctx_destroy(engine) == XQC_OK);
     CU_ASSERT(xqc_h3_ctx_init(engine, &app) == XQC_OK);
     xqc_webtransport_session_callbacks_t cbs = {
         .webtransport_will_create_session_notify = wt_accept,

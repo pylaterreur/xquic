@@ -1,0 +1,50 @@
+# Fork only: does libxquic.so need libm before and after the libm commit?
+# Built the way mqvpn builds the fork (gcc Release, scripts/xquic-cmake-flags).
+name: probe-libm
+on:
+  push:
+    branches: [test/libm-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: mqvpn-main-before, ref: 1614cbe547c7ae50f1d9c8a68b79498967f50be0}
+          - {name: mqvpn-main-after, ref: c8557547e4c896e5d026d81333ad8849c226900f}
+          - {name: omr-main-before, ref: 2e46cc5c77cd4ca807a9a401b4d3c8745a8abbde}
+          - {name: omr-main-after, ref: 6579312bb4e0d0c3399648e0fdb0171ad39a6611}
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
+          submodules: recursive
+      - name: Commit
+        run: git log --oneline -1; git -C third_party/boringssl rev-parse --short HEAD
+      - name: BoringSSL (gcc Release, fPIC)
+        run: |
+          cd third_party/boringssl && mkdir -p build && cd build
+          cmake -DBUILD_SHARED_LIBS=0 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fPIC -DCMAKE_CXX_FLAGS=-fPIC ..
+          make -j"$(nproc)" ssl crypto
+      - name: libxquic.so (gcc Release, mqvpn's flags)
+        run: |
+          mkdir -p build && cd build
+          cmake -DCMAKE_BUILD_TYPE=Release -DSSL_TYPE=boringssl -DXQC_ENABLE_BBR2=ON -DXQC_ENABLE_UNLIMITED=ON -DXQC_ENABLE_FEC=ON -DXQC_ENABLE_XOR=ON ..
+          make -j"$(nproc)" xquic
+      - name: NEEDED, undefined libm functions, dpkg-shlibdeps
+        run: |
+          so=$PWD/build/libxquic.so
+          readelf -d "$so" | grep -E 'NEEDED|SONAME'
+          echo "-- undefined libm functions:"
+          nm -D --undefined-only "$so" | grep -wE 'cbrt|pow|sqrt|log|exp|floor|ceil|fabs|round' || echo "(none)"
+          mkdir -p "$RUNNER_TEMP/shl/debian" && cd "$RUNNER_TEMP/shl"
+          printf 'Source: x\n\nPackage: x\nArchitecture: any\n' > debian/control
+          echo "-- dpkg-shlibdeps:"
+          dpkg-shlibdeps -O "$so" 2>&1 | tee "$RUNNER_TEMP/shl.txt"
+          echo "dpkg-shlibdeps warnings: $(grep -c 'dpkg-shlibdeps: warning' "$RUNNER_TEMP/shl.txt")"

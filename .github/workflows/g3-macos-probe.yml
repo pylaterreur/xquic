@@ -1,0 +1,192 @@
+name: g3 macOS probe (fork only)
+
+# Fork-only probe (pylaterreur/xquic, branch ci-g3-macos), not meant for
+# upstream: on macOS, reproduce the review findings of alibaba/xquic #1203,
+# #1208 and #1209 on their previous heads and check their new heads, with
+# the system /usr/bin/ruby (2.6) and /bin/bash (3.2).
+
+on:
+  push:
+    branches: [ 'ci-g3-macos' ]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+  OLD_1203: d50992d4c46159ed680fc440825c9dc6526d8615
+  NEW_1203: 86cd576e4a339f55ede31f33a71e0eb5350917b3
+  OLD_1208: be5e150413f8848f8c78fe1e8a58af5f2d682b53
+  NEW_1208: ea3605bfff450ae3867d407713e3c0207a956e8e
+  OLD_1209: fb27bcce525b4b82f9015371c00f016becc07281
+  NEW_1209: c71b3525b64937c1a8f09ec2f868ece1beb40ba6
+  MAIN: ae8de6bd99c9a8bf14ac96c4fd205a5cec72e417
+
+jobs:
+
+  ruby-1203:
+    name: "#1203 runner check on /usr/bin/ruby"
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Runner-locals check, previous and new head
+      run: |
+        set -u
+        set +e  # each step records the status of a revision that is expected to fail
+        export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+        sw_vers; /usr/bin/ruby --version; /bin/bash --version | head -1
+        status=0
+        for rev in "$OLD_1203" "$NEW_1203"; do
+          git worktree add -q -f --detach "$RUNNER_TEMP/w-$rev" "$rev"
+          echo "::group::$rev --runner-syntax --runner-locals-selftest"
+          (cd "$RUNNER_TEMP/w-$rev" && /usr/bin/ruby tests/case_test/lib/architecture_check.rb "$PWD" --runner-syntax --runner-locals-selftest)
+          rc=$?
+          echo "::endgroup::"
+          echo "result rev=$rev status=$rc"
+          if [ "$rev" = "$OLD_1203" ] && [ "$rc" -eq 0 ]; then status=1; fi
+          if [ "$rev" = "$NEW_1203" ] && [ "$rc" -ne 0 ]; then status=1; fi
+        done
+        exit "$status"
+    - name: Whole architecture check, new head
+      if: ${{ !cancelled() }}
+      run: |
+        export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+        cd "$RUNNER_TEMP/w-$NEW_1203" && /usr/bin/ruby tests/case_test/lib/architecture_check.rb "$PWD" --all
+
+  rpath-1208:
+    name: "#1208 test_shared_client, CMake 4.2.1"
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Dependencies
+      run: |
+        brew install libevent ninja
+        python3 -m venv "$RUNNER_TEMP/venv"
+        "$RUNNER_TEMP/venv/bin/pip" install -q cmake==4.2.1
+        "$RUNNER_TEMP/venv/bin/cmake" --version
+    - name: Build BoringSSL (as build-macos)
+      run: |
+        git clone -q https://github.com/google/boringssl.git "$RUNNER_TEMP/boringssl"
+        git -C "$RUNNER_TEMP/boringssl" rev-parse HEAD
+        cmake -S "$RUNNER_TEMP/boringssl" -B "$RUNNER_TEMP/boringssl/build" -DBUILD_SHARED_LIBS=0 -DCMAKE_C_FLAGS="-fPIC" -DCMAKE_CXX_FLAGS="-fPIC"
+        cmake --build "$RUNNER_TEMP/boringssl/build" --target ssl crypto -j 4
+    - name: test_shared_client without DYLD_LIBRARY_PATH, previous and new head on main
+      run: |
+        set -u
+        set +e  # each step records the status of a revision that is expected to fail
+        unset DYLD_LIBRARY_PATH
+        S="$RUNNER_TEMP/boringssl"
+        status=0
+        for rev in "$OLD_1208" "$NEW_1208"; do
+          for gen in Ninja "Unix Makefiles"; do
+            w="$RUNNER_TEMP/w-$rev-${gen// /_}"
+            git worktree add -q -f --detach "$w" "$MAIN"
+            git -C "$w" -c user.name=probe -c user.email=probe@localhost merge -q --no-edit "$rev"
+            echo "::group::$rev $gen configure and build"
+            "$RUNNER_TEMP/venv/bin/cmake" -S "$w" -B "$w/build" -G "$gen" -DXQC_ENABLE_TESTING=1 -DPLATFORM=mac \
+              -DCMAKE_PREFIX_PATH="$(brew --prefix)" \
+              -DSSL_TYPE=boringssl -DSSL_PATH="$S" -DSSL_INC_PATH="$S/include" \
+              -DSSL_LIB_PATH="$S/build/libssl.a;$S/build/libcrypto.a" > "$w/configure.log" 2>&1 || { tail -30 "$w/configure.log"; exit 1; }
+            "$RUNNER_TEMP/venv/bin/cmake" --build "$w/build" --target xquic test_shared_client -j 4 > "$w/build.log" 2>&1 || { tail -30 "$w/build.log"; exit 1; }
+            echo "::endgroup::"
+            otool -L "$w/build/libxquic.dylib" | sed -n '1,2p'
+            otool -L "$w/build/tests/test_shared_client" | grep xquic
+            otool -l "$w/build/tests/test_shared_client" | grep -A2 LC_RPATH || echo "no LC_RPATH"
+            env -u DYLD_LIBRARY_PATH "$RUNNER_TEMP/venv/bin/ctest" --test-dir "$w/build/tests" -R test_shared_client --output-on-failure
+            rc=$?
+            echo "result rev=$rev generator=$gen ctest_status=$rc"
+            if [ "$rev" = "$OLD_1208" ] && [ "$rc" -eq 0 ]; then status=1; fi
+            if [ "$rev" = "$NEW_1208" ] && [ "$rc" -ne 0 ]; then status=1; fi
+          done
+        done
+        exit "$status"
+
+  bash32-1209:
+    name: "#1209 case runner on /bin/bash 3.2"
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Case-timeout, server and watchdog self-tests, previous and new head
+      run: |
+        set -u
+        set +e  # each step records the status of a revision that is expected to fail
+        export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+        /bin/bash --version | head -1; /usr/bin/ruby --version; command -v bash
+        git worktree add -q -f --detach "$RUNNER_TEMP/new" "$NEW_1209"
+        git worktree add -q -f --detach "$RUNNER_TEMP/old" "$OLD_1209"
+        # the previous head with the new self-tests
+        cp "$RUNNER_TEMP/new/tests/case_test/lib/architecture_check.rb" "$RUNNER_TEMP/old/tests/case_test/lib/architecture_check.rb"
+        status=0
+        for t in old new; do
+          echo "::group::$t self-tests"
+          (cd "$RUNNER_TEMP/$t" && /usr/bin/ruby tests/case_test/lib/architecture_check.rb "$PWD" --case-timeout-selftest --case-server-selftest --runner-term-selftest --watchdog-selftest)
+          rc=$?
+          echo "::endgroup::"
+          echo "result tree=$t status=$rc"
+          if [ "$t" = old ] && [ "$rc" -eq 0 ]; then status=1; fi
+          if [ "$t" = new ] && [ "$rc" -ne 0 ]; then status=1; fi
+        done
+        exit "$status"
+    - name: Reviewer's reproducer, previous and new head
+      if: ${{ !cancelled() }}
+      run: |
+        set +e  # the case slow fails on both trees
+        export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+        cat > "$RUNNER_TEMP/repro.sh" <<'BASH'
+        source tests/case_test/lib/common.sh
+        CASE_TEST_WORK_DIR=$(mktemp -d) || exit 1
+        case_test_group repro
+        slow() {
+            sleep 8 &
+            local normal=$!
+            (trap '' TERM; exec sleep 8) &
+            local stubborn=$!
+            echo "$normal $stubborn" > "$CASE_TEST_WORK_DIR/jobs"
+            wait "$stubborn"
+        }
+        next_case() {
+            local normal stubborn
+            read -r normal stubborn < "$CASE_TEST_WORK_DIR/jobs"
+            echo "next at ${SECONDS}s, normal=$normal stubborn=$stubborn"
+            ps -p "$normal,$stubborn" -o pid,ppid,stat,etime,comm
+            ! kill -0 "$normal" 2>/dev/null && ! kill -0 "$stubborn" 2>/dev/null
+        }
+        case_test_case slow --timeout 1 --run slow
+        case_test_case next --run next_case
+        case_test_run
+        BASH
+        status=0
+        for t in old new; do
+          echo "== $t"
+          (cd "$RUNNER_TEMP/$t" && /bin/bash "$RUNNER_TEMP/repro.sh") > "$RUNNER_TEMP/repro-$t.log" 2>&1
+          grep -E 'next at|PID|sleep|pass:|case-timeout' "$RUNNER_TEMP/repro-$t.log"
+          if grep -q 'case=next id=native status=pass' "$RUNNER_TEMP/repro-$t.log"; then r=pass; else r=fail; fi
+          echo "result tree=$t next=$r"
+          if [ "$t" = old ] && [ "$r" = pass ]; then status=1; fi
+          if [ "$t" = new ] && [ "$r" = fail ]; then status=1; fi
+          sleep 9
+        done
+        exit "$status"
+    - name: Whole architecture check, new head
+      if: ${{ !cancelled() }}
+      run: |
+        export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+        cd "$RUNNER_TEMP/new" && /usr/bin/ruby tests/case_test/lib/architecture_check.rb "$PWD" --all

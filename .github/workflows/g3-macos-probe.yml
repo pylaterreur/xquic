@@ -1,9 +1,11 @@
 name: g3 macOS probe (fork only)
 
 # Fork-only probe (pylaterreur/xquic, branch ci-g3-macos), not meant for
-# upstream: on macOS, reproduce the review findings of alibaba/xquic #1203,
-# #1208 and #1209 on their previous heads and check their new heads, with
-# the system /usr/bin/ruby (2.6) and /bin/bash (3.2).
+# upstream: on macOS, reproduce the review findings of alibaba/xquic #1208
+# and #1209 on their previous heads and check their new heads, with the
+# system /usr/bin/ruby (2.6) and /bin/bash (3.2). The #1203 job passed on
+# macos-latest in run 49897746664; macOS arm64 runners were not acquired
+# for the other two, which run on the Intel image.
 
 on:
   push:
@@ -30,42 +32,9 @@ env:
 
 jobs:
 
-  ruby-1203:
-    name: "#1203 runner check on /usr/bin/ruby"
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-    - uses: actions/checkout@v6
-      with:
-        fetch-depth: 0
-        persist-credentials: false
-    - name: Runner-locals check, previous and new head
-      run: |
-        set -u
-        set +e  # each step records the status of a revision that is expected to fail
-        export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-        sw_vers; /usr/bin/ruby --version; /bin/bash --version | head -1
-        status=0
-        for rev in "$OLD_1203" "$NEW_1203"; do
-          git worktree add -q -f --detach "$RUNNER_TEMP/w-$rev" "$rev"
-          echo "::group::$rev --runner-syntax --runner-locals-selftest"
-          (cd "$RUNNER_TEMP/w-$rev" && /usr/bin/ruby tests/case_test/lib/architecture_check.rb "$PWD" --runner-syntax --runner-locals-selftest)
-          rc=$?
-          echo "::endgroup::"
-          echo "result rev=$rev status=$rc"
-          if [ "$rev" = "$OLD_1203" ] && [ "$rc" -eq 0 ]; then status=1; fi
-          if [ "$rev" = "$NEW_1203" ] && [ "$rc" -ne 0 ]; then status=1; fi
-        done
-        exit "$status"
-    - name: Whole architecture check, new head
-      if: ${{ !cancelled() }}
-      run: |
-        export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-        cd "$RUNNER_TEMP/w-$NEW_1203" && /usr/bin/ruby tests/case_test/lib/architecture_check.rb "$PWD" --all
-
   rpath-1208:
     name: "#1208 test_shared_client, CMake 4.2.1"
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 60
     steps:
     - uses: actions/checkout@v6
@@ -117,7 +86,7 @@ jobs:
 
   bash32-1209:
     name: "#1209 case runner on /bin/bash 3.2"
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@v6

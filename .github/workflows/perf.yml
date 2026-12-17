@@ -11,7 +11,7 @@ name: Performance
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, ci-g3-apt ]
   pull_request:
     branches: [ main ]
 

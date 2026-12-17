@@ -1,0 +1,71 @@
+name: g3 apt source probe (fork only)
+
+# Fork-only probe (pylaterreur/xquic, branch ci-g3-apt), not meant for
+# upstream: show the apt sources of the ubuntu-24.04 image, then add one
+# that answers 403 and run the Linux Setup sequence of main (apt-get update
+# fails) and of fix/ci-linux-setup (the third-party sources go first).
+
+on:
+  push:
+    branches: [ 'ci-g3-apt' ]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+
+  sources:
+    name: third-party apt source answering 403
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+    - name: Sources of the image
+      run: |
+        echo "runner image $ImageVersion"
+        ls -l /etc/apt/sources.list.d
+        for f in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+          echo "== $f"; grep -vE '^\s*(#|$)' "$f" || true
+        done
+    - name: A source that answers 403
+      run: |
+        cat > "$RUNNER_TEMP/forbidden.py" <<'PY'
+        import http.server
+        class H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_error(403)
+            do_HEAD = do_GET
+        http.server.ThreadingHTTPServer(("127.0.0.1", 8403), H).serve_forever()
+        PY
+        nohup python3 "$RUNNER_TEMP/forbidden.py" > "$RUNNER_TEMP/forbidden.log" 2>&1 &
+        sleep 1
+        curl -sS -o /dev/null -w 'probe server: %{http_code}\n' http://127.0.0.1:8403/dists/noble/InRelease
+        echo 'deb [arch=amd64] http://127.0.0.1:8403/ubuntu noble main' | sudo tee /etc/apt/sources.list.d/forbidden.list
+    - name: Linux Setup sequence of main
+      run: |
+        set +e
+        apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=60)
+        sudo apt-get "${apt_options[@]}" update > "$RUNNER_TEMP/main.log" 2>&1
+        status=$?
+        grep -E '^(Err|E):' "$RUNNER_TEMP/main.log"
+        echo "main: apt-get update exit status $status"
+        [ "$status" -ne 0 ]
+    - name: Linux Setup sequence of fix/ci-linux-setup
+      run: |
+        set +e
+        apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o DPkg::Lock::Timeout=60)
+        sudo find /etc/apt/sources.list.d -type f \
+          ! -exec grep -qE 'ubuntu\.com|mirror\+file:' {} \; -print -delete
+        sudo apt-get "${apt_options[@]}" update > "$RUNNER_TEMP/fix.log" 2>&1
+        status=$?
+        grep -E '^(Err|E|W):' "$RUNNER_TEMP/fix.log" || true
+        echo "fix: apt-get update exit status $status; sources left: $(ls /etc/apt/sources.list.d | tr '\n' ' ')"
+        [ "$status" -eq 0 ] || exit 1
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y --no-upgrade gcc-13 libcunit1-dev libevent-dev > "$RUNNER_TEMP/install.log" 2>&1
+        status=$?
+        grep -E 'upgraded,|Skipping' "$RUNNER_TEMP/install.log"
+        echo "fix: apt-get install exit status $status"
+        exit "$status"

@@ -1561,6 +1561,8 @@ main(int argc, char *argv[])
                         xqc_test_moq_catalog_write_alloc_failures)
         || !CU_add_test(pSuite, "xqc_test_moq_frame_write_stream_close",
                         xqc_test_moq_frame_write_stream_close)
+        || !CU_add_test(pSuite, "xqc_test_moq_datachannel_write_stream_close",
+                        xqc_test_moq_datachannel_write_stream_close)
 #endif
 #ifdef XQC_ENABLE_FEC
         || !CU_add_test(pSuite, "xqc_test_galois_calculation",

@@ -52,6 +52,7 @@ xqc_moq_write_datachannel_unordered(xqc_moq_session_t *session, uint8_t *msg, si
     ret = xqc_moq_write_object_stream_msg(session, stream, &object);
     if (ret < 0) {
         xqc_log(session->log, XQC_LOG_ERROR, "|write_object_stream_msg error|ret:%d|", ret);
+        xqc_moq_stream_abandon(stream);
         return ret;
     }
     return XQC_OK;

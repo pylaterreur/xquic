@@ -231,6 +231,20 @@ xqc_test_moq_msg_empty_string_split(void)
     xqc_moq_msg_free(XQC_MOQ_MSG_SUBSCRIBE_ERROR, subscribe_error);
 }
 
+/* the streams that conn has */
+static int
+xqc_test_moq_conn_streams(xqc_connection_t *conn)
+{
+    xqc_list_head_t *pos;
+    int              n = 0;
+
+    xqc_list_for_each(pos, &conn->conn_all_streams)
+    {
+        n++;
+    }
+    return n;
+}
+
 #ifdef XQC_TEST_ALLOC_SWEEP
 
 /* an operation on a legacy MoQ session, made while allocations are counted */
@@ -463,6 +477,10 @@ xqc_test_moq_catalog_write_op(xqc_moq_session_t *session)
     long                       count = xqc_test_alloc_count;
     xqc_moq_selection_params_t params;
     xqc_moq_track_t           *catalog_track;
+    xqc_connection_t          *conn = xqc_moq_session_quic_conn(session);
+    uint64_t                   ids = conn->cur_stream_id_uni_local;
+    int                        streams = xqc_test_moq_conn_streams(conn);
+    xqc_int_t                  ret;
 
     /* the tracks are made beforehand: only the catalog is counted */
     xqc_test_alloc_count = -1;
@@ -483,8 +501,13 @@ xqc_test_moq_catalog_write_op(xqc_moq_session_t *session)
     xqc_moq_track_set_alias(catalog_track, 0);
     xqc_test_alloc_count = count;
 
-    CU_ASSERT(xqc_moq_write_catalog(session, 0, catalog_track) == XQC_OK
-              || xqc_test_alloc_failed);
+    ret = xqc_moq_write_catalog(session, 0, catalog_track);
+    CU_ASSERT(ret == XQC_OK || xqc_test_alloc_failed);
+    /* a write that fails leaves no stream open, so no stream ID used */
+    if (ret != XQC_OK) {
+        CU_ASSERT(xqc_test_moq_conn_streams(conn) == streams);
+        CU_ASSERT(conn->cur_stream_id_uni_local == ids);
+    }
 }
 
 #endif
@@ -542,7 +565,8 @@ xqc_test_moq_frame_write_alloc_failures(void)
 
 /*
  * An allocation that fails while the catalog is encoded or written, as a
- * SUBSCRIBE to the catalog track makes the publisher do, fails the write.
+ * SUBSCRIBE to the catalog track makes the publisher do, fails the write,
+ * and the stream opened for it goes with it.
  */
 void
 xqc_test_moq_catalog_write_alloc_failures(void)
@@ -592,14 +616,32 @@ xqc_test_moq_frame_conn_close_notify(xqc_connection_t *conn,
 static int
 xqc_test_moq_frame_streams(void)
 {
-    xqc_list_head_t *pos;
-    int              n = 0;
+    return xqc_test_moq_conn_streams(g_moq_frame_conn);
+}
 
-    xqc_list_for_each(pos, &g_moq_frame_conn->conn_all_streams)
-    {
-        n++;
-    }
-    return n;
+/* a client engine with a moq-quic connection and its legacy MoQ session */
+static xqc_engine_t *
+xqc_test_moq_frame_engine(xqc_moq_user_session_t *user_session)
+{
+    xqc_conn_callbacks_t  conn_cbs;
+    xqc_conn_settings_t   settings;
+    xqc_conn_ssl_config_t ssl_config;
+    xqc_engine_t         *engine;
+
+    memset(user_session, 0, sizeof(*user_session));
+    memset(&conn_cbs, 0, sizeof(conn_cbs));
+    conn_cbs.conn_create_notify = xqc_test_moq_frame_conn_create_notify;
+    conn_cbs.conn_close_notify = xqc_test_moq_frame_conn_close_notify;
+    memset(&settings, 0, sizeof(settings));
+    settings.proto_version = XQC_VERSION_V1;
+    memset(&ssl_config, 0, sizeof(ssl_config));
+    engine = test_create_engine();
+    CU_ASSERT_FATAL(engine != NULL);
+    xqc_moq_init_alpn(engine, &conn_cbs, XQC_MOQ_TRANSPORT_QUIC);
+    CU_ASSERT_FATAL(xqc_connect(engine, &settings, NULL, 0, "", 0, &ssl_config,
+                                NULL, 0, XQC_ALPN_MOQ_QUIC, user_session)
+                    != NULL);
+    return engine;
 }
 
 /* a published track that the peer subscribed to under the alias given */
@@ -631,9 +673,6 @@ xqc_test_moq_frame_write_stream_close(void)
     char                   video[] = "video", audio[] = "audio";
     uint8_t                small[] = {0x5a};
     xqc_moq_user_session_t user_session;
-    xqc_conn_callbacks_t   conn_cbs;
-    xqc_conn_settings_t    settings;
-    xqc_conn_ssl_config_t  ssl_config;
     xqc_engine_t          *engine;
     xqc_moq_track_t       *video_track, *audio_track;
     xqc_moq_video_frame_t  video_frame;
@@ -642,19 +681,7 @@ xqc_test_moq_frame_write_stream_close(void)
     uint64_t               ids;
     int                    streams;
 
-    memset(&user_session, 0, sizeof(user_session));
-    memset(&conn_cbs, 0, sizeof(conn_cbs));
-    conn_cbs.conn_create_notify = xqc_test_moq_frame_conn_create_notify;
-    conn_cbs.conn_close_notify = xqc_test_moq_frame_conn_close_notify;
-    memset(&settings, 0, sizeof(settings));
-    settings.proto_version = XQC_VERSION_V1;
-    memset(&ssl_config, 0, sizeof(ssl_config));
-    engine = test_create_engine();
-    CU_ASSERT_FATAL(engine != NULL);
-    xqc_moq_init_alpn(engine, &conn_cbs, XQC_MOQ_TRANSPORT_QUIC);
-    CU_ASSERT_FATAL(xqc_connect(engine, &settings, NULL, 0, "", 0, &ssl_config,
-                                NULL, 0, XQC_ALPN_MOQ_QUIC, &user_session)
-                    != NULL);
+    engine = xqc_test_moq_frame_engine(&user_session);
     video_track = xqc_test_moq_frame_track(user_session.session, video,
                                            XQC_MOQ_TRACK_VIDEO, 0);
     audio_track = xqc_test_moq_frame_track(user_session.session, audio,
@@ -692,6 +719,59 @@ xqc_test_moq_frame_write_stream_close(void)
               == XQC_OK);
     CU_ASSERT(xqc_test_moq_frame_streams() == streams + 2);
     CU_ASSERT(g_moq_frame_conn->cur_stream_id_uni_local == ids + 2);
+
+    xqc_free(big);
+    xqc_engine_destroy(engine);
+}
+
+/* in moq/moq_media/xqc_moq_datachannel.c, whose header does not declare it */
+xqc_int_t xqc_moq_write_datachannel_unordered(xqc_moq_session_t *session,
+                                              uint8_t *msg, size_t msg_len);
+
+/*
+ * An unordered datachannel message longer than XQC_MOQ_MAX_OBJECT_LEN
+ * fails once its stream is opened: the stream goes with it, and the next
+ * message takes its stream ID.
+ */
+void
+xqc_test_moq_datachannel_write_stream_close(void)
+{
+    uint8_t                small[] = {0x5a};
+    xqc_moq_user_session_t user_session;
+    xqc_engine_t          *engine;
+    xqc_moq_session_t     *session;
+    xqc_moq_track_t       *track;
+    uint8_t               *big;
+    uint64_t               ids;
+    int                    streams;
+
+    engine = xqc_test_moq_frame_engine(&user_session);
+    session = user_session.session;
+    track = xqc_moq_track_create(session, XQC_MOQ_DATACHANNEL_NAMESPACE,
+                                 XQC_MOQ_DATACHANNEL_NAME,
+                                 XQC_MOQ_TRACK_DATACHANNEL, NULL,
+                                 XQC_MOQ_CONTAINER_NONE, XQC_MOQ_TRACK_FOR_PUB);
+    CU_ASSERT_FATAL(track != NULL);
+    /* the peer subscribed to it, as the datachannel's on_subscribe records */
+    xqc_moq_track_set_subscribe_id(track, 0);
+    xqc_moq_track_set_alias(track, 0);
+    session->datachannel.track_for_pub = track;
+    session->datachannel.peer_subscribe_id = 0;
+    big = xqc_calloc(1, XQC_MOQ_MAX_OBJECT_LEN + 1);
+    CU_ASSERT_FATAL(big != NULL);
+
+    ids = g_moq_frame_conn->cur_stream_id_uni_local;
+    streams = xqc_test_moq_frame_streams();
+    CU_ASSERT(xqc_moq_write_datachannel_unordered(session, big,
+                                                  XQC_MOQ_MAX_OBJECT_LEN + 1)
+              < 0);
+    CU_ASSERT(xqc_test_moq_frame_streams() == streams);
+    CU_ASSERT(g_moq_frame_conn->cur_stream_id_uni_local == ids);
+
+    CU_ASSERT(xqc_moq_write_datachannel_unordered(session, small, sizeof(small))
+              == XQC_OK);
+    CU_ASSERT(xqc_test_moq_frame_streams() == streams + 1);
+    CU_ASSERT(g_moq_frame_conn->cur_stream_id_uni_local == ids + 1);
 
     xqc_free(big);
     xqc_engine_destroy(engine);

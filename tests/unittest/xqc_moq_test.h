@@ -17,5 +17,6 @@ void xqc_test_moq_subscribe_alloc_failures(void);
 void xqc_test_moq_frame_write_alloc_failures(void);
 void xqc_test_moq_catalog_write_alloc_failures(void);
 void xqc_test_moq_frame_write_stream_close(void);
+void xqc_test_moq_datachannel_write_stream_close(void);
 
 #endif

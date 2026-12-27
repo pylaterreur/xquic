@@ -3407,3 +3407,112 @@ xqc_test_ack_delay_after_ranges_pruned(void)
     xqc_packet_out_destroy(frame);
     xqc_engine_destroy(conn->engine);
 }
+
+/* the initial path acknowledges its application data without delay */
+static xqc_bool_t
+xqc_test_ack_now(xqc_connection_t *conn)
+{
+    return (conn->conn_initial_path->path_flag
+            & (XQC_PATH_FLAG_SHOULD_ACK_INIT << XQC_PNS_APP_DATA))
+           != 0;
+}
+
+/* an ACK frame of the initial path went out: nothing is left to acknowledge */
+static void
+xqc_test_ack_sent(xqc_connection_t *conn)
+{
+    xqc_path_ctx_t *path = conn->conn_initial_path;
+
+    path->path_flag &= ~(XQC_PATH_FLAG_SHOULD_ACK_INIT << XQC_PNS_APP_DATA);
+    path->path_send_ctl->ctl_ack_eliciting_pkt[XQC_PNS_APP_DATA] = 0;
+    xqc_timer_unset(&path->path_send_ctl->path_timer_manager,
+                    XQC_TIMER_ACK_01RTT);
+}
+
+/*
+ * A connection that acknowledges application data, every 100 ack-eliciting
+ * packets, so that only the rules for acknowledging without delay apply.
+ */
+static xqc_connection_t *
+xqc_test_ack_gap_conn(void)
+{
+    xqc_connection_t *conn = test_engine_connect();
+
+    CU_ASSERT_PTR_NOT_NULL_FATAL(conn);
+    conn->conn_flag |= XQC_CONN_FLAG_CAN_SEND_1RTT;
+    conn->conn_settings.ack_frequency = 100;
+    return conn;
+}
+
+/*
+ * RFC 9000 Section 13.2.1: "an endpoint SHOULD generate and send an ACK
+ * frame without delay when it receives an ack-eliciting packet [...] when
+ * the packet has a packet number larger than the highest-numbered
+ * ack-eliciting packet that has been received and there are missing
+ * packets between that packet and this packet." Packet 3 arrives after
+ * packet 1, packet 2 missing, and once that acknowledgment went out, packet
+ * 7 after packet 4, packets 5 and 6 missing.
+ */
+void
+xqc_test_ack_gap_above_largest(void)
+{
+    xqc_connection_t *conn = xqc_test_ack_gap_conn();
+    xqc_path_ctx_t   *path = conn->conn_initial_path;
+
+    xqc_test_ack_delay_recv(conn, path, 1, XQC_FRAME_BIT_STREAM, 1000);
+    CU_ASSERT_FALSE(xqc_test_ack_now(conn));
+    xqc_test_ack_delay_recv(conn, path, 3, XQC_FRAME_BIT_STREAM, 2000);
+    CU_ASSERT_TRUE(xqc_test_ack_now(conn));
+
+    xqc_test_ack_sent(conn);
+    xqc_test_ack_delay_recv(conn, path, 4, XQC_FRAME_BIT_STREAM, 3000);
+    CU_ASSERT_FALSE(xqc_test_ack_now(conn));
+    xqc_test_ack_delay_recv(conn, path, 7, XQC_FRAME_BIT_PING, 4000);
+    CU_ASSERT_TRUE(xqc_test_ack_now(conn));
+
+    xqc_engine_destroy(conn->engine);
+}
+
+/*
+ * The packets between the largest ack-eliciting packet and a larger one are
+ * missing only if they were not received: packets that only acknowledge
+ * are not missing, nor are those that an acknowledged ACK frame pruned
+ * from the ranges (xqc_recv_record_del()). A packet that elicits no
+ * acknowledgment above a gap is not acknowledged at once, and a packet
+ * below the largest packet still is.
+ */
+void
+xqc_test_ack_gap_above_largest_bounds(void)
+{
+    xqc_connection_t  *conn = xqc_test_ack_gap_conn();
+    xqc_path_ctx_t    *path = conn->conn_initial_path;
+    xqc_recv_record_t *ranges
+        = &xqc_get_pn_ctl(conn, path)->ctl_recv_record[XQC_PNS_APP_DATA];
+
+    /* no gap */
+    xqc_test_ack_delay_recv(conn, path, 1, XQC_FRAME_BIT_STREAM, 1000);
+    xqc_test_ack_delay_recv(conn, path, 2, XQC_FRAME_BIT_STREAM, 1100);
+    CU_ASSERT_FALSE(xqc_test_ack_now(conn));
+
+    /* packet 3 only acknowledges: nothing is missing below packet 4 */
+    xqc_test_ack_delay_recv(conn, path, 3, XQC_FRAME_BIT_ACK, 1200);
+    xqc_test_ack_delay_recv(conn, path, 4, XQC_FRAME_BIT_STREAM, 1300);
+    CU_ASSERT_FALSE(xqc_test_ack_now(conn));
+
+    /* packet 6 elicits no acknowledgment: no ACK at once for its gap */
+    xqc_test_ack_delay_recv(conn, path, 6, XQC_FRAME_BIT_ACK, 1400);
+    CU_ASSERT_FALSE(xqc_test_ack_now(conn));
+
+    /* packet 5 arrives below the largest packet, 6: an ACK at once */
+    xqc_test_ack_delay_recv(conn, path, 5, XQC_FRAME_BIT_STREAM, 1500);
+    CU_ASSERT_TRUE(xqc_test_ack_now(conn));
+
+    /* the ranges up to packet 7 are pruned: packet 8 follows them */
+    xqc_test_ack_sent(conn);
+    xqc_test_ack_delay_recv(conn, path, 7, XQC_FRAME_BIT_ACK, 1600);
+    xqc_recv_record_del(ranges, 8);
+    xqc_test_ack_delay_recv(conn, path, 8, XQC_FRAME_BIT_STREAM, 1700);
+    CU_ASSERT_FALSE(xqc_test_ack_now(conn));
+
+    xqc_engine_destroy(conn->engine);
+}

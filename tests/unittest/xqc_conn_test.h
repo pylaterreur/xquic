@@ -84,4 +84,12 @@ void xqc_test_alpn_client_handshake_no_alpn(void);
 void xqc_test_ack_delay_from_largest_packet(void);
 void xqc_test_ack_delay_after_ranges_pruned(void);
 
+/*
+ * RFC 9000 Section 13.2.1: an ack-eliciting packet above the largest
+ * ack-eliciting packet received, with packets missing between the two, is
+ * acknowledged without delay.
+ */
+void xqc_test_ack_gap_above_largest(void);
+void xqc_test_ack_gap_above_largest_bounds(void);
+
 #endif

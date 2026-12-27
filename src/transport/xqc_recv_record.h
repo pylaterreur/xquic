@@ -64,6 +64,9 @@ xqc_pkt_range_status xqc_recv_record_add(xqc_recv_record_t *recv_record, xqc_pac
 
 xqc_packet_number_t xqc_recv_record_largest(xqc_recv_record_t *recv_record);
 
+xqc_bool_t xqc_recv_record_missing_below_largest(xqc_recv_record_t *recv_record,
+                                                 xqc_packet_number_t from);
+
 void xqc_maybe_should_ack(xqc_connection_t *conn, xqc_path_ctx_t *path, xqc_pn_ctl_t *pn_ctl, xqc_pkt_num_space_t pns, int out_of_order, xqc_usec_t now);
 
 /* the delay of the ACK timer, within the advertised max_ack_delay */

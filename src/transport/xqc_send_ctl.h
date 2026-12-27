@@ -93,6 +93,12 @@ typedef struct xqc_send_ctl_s {
     /* received time of largest packet */
     xqc_usec_t                  ctl_largest_recv_time[XQC_PNS_N];
 
+    /*
+     * one past the largest packet number of the ack-eliciting packets
+     * received, 0 before the first one
+     */
+    xqc_packet_number_t         ctl_ack_eliciting_recv_next[XQC_PNS_N];
+
     /* Ack-eliciting Packets received since last ack sent */
     uint32_t                    ctl_ack_eliciting_pkt[XQC_PNS_N];
 

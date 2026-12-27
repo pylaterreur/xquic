@@ -1827,6 +1827,10 @@ main(int argc, char *argv[])
                         xqc_test_ack_delay_from_largest_packet)
         || !CU_add_test(pSuite, "xqc_test_ack_delay_after_ranges_pruned",
                         xqc_test_ack_delay_after_ranges_pruned)
+        || !CU_add_test(pSuite, "xqc_test_ack_gap_above_largest",
+                        xqc_test_ack_gap_above_largest)
+        || !CU_add_test(pSuite, "xqc_test_ack_gap_above_largest_bounds",
+                        xqc_test_ack_gap_above_largest_bounds)
         /* ADD TESTS HERE */)
     {
         CU_cleanup_registry();

@@ -142,6 +142,7 @@ xqc_send_ctl_create(xqc_path_ctx_t *path)
     for (size_t i = 0; i < XQC_PNS_N; i++) {
         send_ctl->ctl_largest_acked[i] = XQC_MAX_UINT64_VALUE;
         send_ctl->ctl_largest_received[i] = XQC_MAX_UINT64_VALUE;
+        send_ctl->ctl_ack_eliciting_recv_next[i] = 0;
         send_ctl->ctl_time_of_last_sent_ack_eliciting_packet[i] = 0;
         send_ctl->ctl_loss_time[i] = 0;
     }
@@ -228,6 +229,7 @@ xqc_send_ctl_reset(xqc_send_ctl_t *send_ctl)
     for (size_t i = 0; i < XQC_PNS_N; i++) {
         send_ctl->ctl_largest_acked[i] = XQC_MAX_UINT64_VALUE;
         send_ctl->ctl_largest_received[i] = XQC_MAX_UINT64_VALUE;
+        send_ctl->ctl_ack_eliciting_recv_next[i] = 0;
         send_ctl->ctl_time_of_last_sent_ack_eliciting_packet[i] = 0;
         send_ctl->ctl_loss_time[i] = 0;
     }

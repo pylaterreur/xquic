@@ -241,6 +241,27 @@ xqc_recv_record_largest(xqc_recv_record_t *recv_record)
     }
 }
 
+/*
+ * Whether packets numbered from packet number from up to the largest packet
+ * received are missing. Packets below the deletion point are not known as
+ * missing: an acknowledged ACK frame pruned their ranges.
+ */
+xqc_bool_t
+xqc_recv_record_missing_below_largest(xqc_recv_record_t  *recv_record,
+                                      xqc_packet_number_t from)
+{
+    xqc_pktno_range_node_t *first;
+
+    if (xqc_list_empty(&recv_record->list_head)) {
+        return XQC_FALSE;
+    }
+
+    /* the first range ends with the largest packet received */
+    first = xqc_list_entry(recv_record->list_head.next, xqc_pktno_range_node_t,
+                           list);
+    return first->pktno_range.low > xqc_max(from, recv_record->rr_del_from);
+}
+
 uint32_t
 xqc_get_ack_frequency(xqc_connection_t *conn, xqc_path_ctx_t *path)
 {

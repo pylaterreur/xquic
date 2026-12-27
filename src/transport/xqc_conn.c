@@ -5217,6 +5217,24 @@ xqc_conn_record_single(xqc_connection_t *c, xqc_packet_in_t *packet_in)
 
         if (XQC_IS_ACK_ELICITING(packet_in->pi_frame_types)) {
             ++send_ctl->ctl_ack_eliciting_pkt[pns];
+
+            /*
+             * RFC 9000 Section 13.2.1: an ack-eliciting packet is also
+             * acknowledged without delay when it is above the largest
+             * ack-eliciting packet received and packets are missing between
+             * the two.
+             */
+            xqc_packet_number_t next
+                = send_ctl->ctl_ack_eliciting_recv_next[pns];
+            if (pkt_num >= next) {
+                if (pkt_num > next && next > 0 && !out_of_order
+                    && xqc_recv_record_missing_below_largest(
+                        &pn_ctl->ctl_recv_record[pns], next))
+                {
+                    out_of_order = 1;
+                }
+                send_ctl->ctl_ack_eliciting_recv_next[pns] = pkt_num + 1;
+            }
         }
 
         xqc_maybe_should_ack(c, path, pn_ctl, pns, out_of_order, packet_in->pkt_recv_time);

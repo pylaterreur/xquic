@@ -421,8 +421,6 @@ struct xqc_connection_s {
     xqc_trans_settings_t            local_settings;
     xqc_trans_settings_t            remote_settings;
 
-    /* a bitmap to record if ACKs should be generated for path[pns] */
-    uint64_t                        ack_flag;
     /* a bitmap of the packet number spaces whose keys were discarded */
     uint8_t                         discarded_pns;
     xqc_conn_flag_t                 conn_flag;
